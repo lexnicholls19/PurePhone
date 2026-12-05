@@ -1,0 +1,13 @@
+# PurePhone Configuration Template
+# ---------------------------------
+# Copy this file to 'local.properties' in the root project directory and fill in your values.
+
+# Android SDK Path (typically auto-configured by Android Studio)
+# sdk.dir=/path/to/android/sdk
+
+# Google OAuth Web Client ID for Google Sign-In & Firebase Auth
+GOOGLE_WEB_CLIENT_ID=your_web_client_id_here
+
+# Note on Firebase Configuration:
+# Place your Firebase configuration file 'google-services.json' in the 'app/' directory:
+# Path: app/google-services.json

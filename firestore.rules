@@ -1,0 +1,17 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Regla para la colección de usuarios
+    // Permite leer y escribir si el usuario está autenticado Y el email del documento coincide con su email de Google
+    match /users/{email} {
+      allow read, write: if request.auth != null && request.auth.token.email == email;
+    }
+
+    // Bloquea cualquier otro acceso no especificado arriba
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
