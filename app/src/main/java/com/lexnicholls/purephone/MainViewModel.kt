@@ -42,6 +42,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val showNotifications: StateFlow<Boolean> = appSettings.showNotifications.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), true
     )
+    val pausedUntilTimestamp: StateFlow<Long> = appSettings.pausedUntilTimestamp.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), 0L
+    )
+    val allowRepeatedCalls: StateFlow<Boolean> = appSettings.allowRepeatedCalls.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), false
+    )
     val blockedCallsCount: StateFlow<Int> = database.blockedCallDao().getCount().stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), 0
     )
@@ -69,16 +75,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setIsActive(active: Boolean) {
         viewModelScope.launch {
             appSettings.setIsActive(active)
-            val context = getApplication<Application>()
-            TileService.requestListeningState(
-                context,
-                ComponentName(context, PurePhoneTileService::class.java)
-            )
+            if (!active) {
+                appSettings.setPausedUntilTimestamp(0L)
+                appSettings.setPauseDurationMinutes(0)
+            }
+            requestTileUpdate()
         }
     }
 
     fun setShowNotifications(show: Boolean) {
         viewModelScope.launch { appSettings.setShowNotifications(show) }
+    }
+
+    fun setPauseDuration(minutes: Long) {
+        viewModelScope.launch {
+            val futureTime = System.currentTimeMillis() + (minutes * 60 * 1000L)
+            appSettings.setIsActive(true)
+            appSettings.setPausedUntilTimestamp(futureTime)
+            appSettings.setPauseDurationMinutes(minutes.toInt())
+            requestTileUpdate()
+        }
+    }
+
+    fun resumeProtectionNow() {
+        viewModelScope.launch {
+            appSettings.setPausedUntilTimestamp(0L)
+            appSettings.setPauseDurationMinutes(0)
+            requestTileUpdate()
+        }
+    }
+
+    fun setAllowRepeatedCalls(allow: Boolean) {
+        viewModelScope.launch {
+            appSettings.setAllowRepeatedCalls(allow)
+        }
+    }
+
+    private fun requestTileUpdate() {
+        try {
+            val context = getApplication<Application>()
+            TileService.requestListeningState(
+                context,
+                ComponentName(context, PurePhoneTileService::class.java)
+            )
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     fun addToWhitelist(number: String, name: String = "") {

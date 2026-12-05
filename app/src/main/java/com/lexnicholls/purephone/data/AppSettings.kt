@@ -12,6 +12,8 @@ import com.lexnicholls.purephone.PhoneNumberNormalizer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import java.util.Locale
 
 val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -22,11 +24,17 @@ class AppSettings(private val context: Context) {
         val IS_ACTIVE = booleanPreferencesKey("is_active")
         val SHOW_NOTIFICATIONS = booleanPreferencesKey("show_notifications")
         val MIGRATED_TO_ROOM = booleanPreferencesKey("migrated_to_room")
+        val PAUSED_UNTIL_TIMESTAMP = longPreferencesKey("paused_until_timestamp")
+        val ALLOW_REPEATED_CALLS = booleanPreferencesKey("allow_repeated_calls")
+        val PAUSE_DURATION_MINUTES = intPreferencesKey("pause_duration_minutes")
     }
 
     val isActive: Flow<Boolean> = context.dataStore.data.map { it[IS_ACTIVE] ?: true }
     val showNotifications: Flow<Boolean> = context.dataStore.data.map { it[SHOW_NOTIFICATIONS] ?: true }
     val migratedToRoom: Flow<Boolean> = context.dataStore.data.map { it[MIGRATED_TO_ROOM] ?: false }
+    val pausedUntilTimestamp: Flow<Long> = context.dataStore.data.map { it[PAUSED_UNTIL_TIMESTAMP] ?: 0L }
+    val allowRepeatedCalls: Flow<Boolean> = context.dataStore.data.map { it[ALLOW_REPEATED_CALLS] ?: false }
+    val pauseDurationMinutes: Flow<Int> = context.dataStore.data.map { it[PAUSE_DURATION_MINUTES] ?: 0 }
 
     suspend fun setIsActive(active: Boolean) {
         context.dataStore.edit { it[IS_ACTIVE] = active }
@@ -34,6 +42,18 @@ class AppSettings(private val context: Context) {
 
     suspend fun setShowNotifications(show: Boolean) {
         context.dataStore.edit { it[SHOW_NOTIFICATIONS] = show }
+    }
+
+    suspend fun setPausedUntilTimestamp(timestamp: Long) {
+        context.dataStore.edit { it[PAUSED_UNTIL_TIMESTAMP] = timestamp }
+    }
+
+    suspend fun setAllowRepeatedCalls(allow: Boolean) {
+        context.dataStore.edit { it[ALLOW_REPEATED_CALLS] = allow }
+    }
+
+    suspend fun setPauseDurationMinutes(minutes: Int) {
+        context.dataStore.edit { it[PAUSE_DURATION_MINUTES] = minutes }
     }
 
     suspend fun migrateToRoom(database: PurePhoneDatabase) {
@@ -46,7 +66,9 @@ class AppSettings(private val context: Context) {
 
             for ((key, value) in prefs.asMap()) {
                 val keyName = key.name.lowercase(Locale.ROOT)
-                if (keyName == IS_ACTIVE.name || keyName == SHOW_NOTIFICATIONS.name || keyName == MIGRATED_TO_ROOM.name) {
+                if (keyName == IS_ACTIVE.name || keyName == SHOW_NOTIFICATIONS.name || keyName == MIGRATED_TO_ROOM.name ||
+                    keyName == PAUSED_UNTIL_TIMESTAMP.name || keyName == ALLOW_REPEATED_CALLS.name ||
+                    keyName == PAUSE_DURATION_MINUTES.name) {
                     continue
                 }
 

@@ -40,10 +40,36 @@ class PureCallScreeningService : CallScreeningService() {
         val incomingNumber = callDetails.handle?.schemeSpecificPart ?: return
 
         serviceScope.launch {
+            val pausedUntil = appSettings.pausedUntilTimestamp.first()
+            val now = System.currentTimeMillis()
+            if (pausedUntil > 0L) {
+                if (now < pausedUntil) {
+                    respondToCall(callDetails, CallResponse.Builder().build())
+                    return@launch
+                } else {
+                    appSettings.setPausedUntilTimestamp(0L)
+                }
+            }
+
             val isActive = appSettings.isActive.first()
             if (!isActive) {
                 respondToCall(callDetails, CallResponse.Builder().build())
                 return@launch
+            }
+
+            val allowRepeated = appSettings.allowRepeatedCalls.first()
+            if (allowRepeated) {
+                val fiveMinutesAgo = now - (5 * 60 * 1000L)
+                val isRepeatedEmergencyCall = withContext(Dispatchers.IO) {
+                    val recentBlocked = database.blockedCallDao().getRecentBlockedCalls(fiveMinutesAgo)
+                    recentBlocked.any { blockedCall ->
+                        PhoneNumberNormalizer.areEqual(this@PureCallScreeningService, incomingNumber, blockedCall.phoneNumber)
+                    }
+                }
+                if (isRepeatedEmergencyCall) {
+                    respondToCall(callDetails, CallResponse.Builder().build())
+                    return@launch
+                }
             }
 
             val isInContacts = withContext(Dispatchers.IO) {

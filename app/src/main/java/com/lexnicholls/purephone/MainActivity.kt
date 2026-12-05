@@ -52,14 +52,10 @@ import kotlinx.coroutines.tasks.await
 import android.app.Activity
 import android.app.role.RoleManager
 import android.widget.Toast
-import com.lexnicholls.purephone.data.BlockedCallEntity
 import com.lexnicholls.purephone.data.WhitelistEntity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import android.content.Context
-import android.content.ComponentName
-import android.service.quicksettings.TileService
 import androidx.compose.ui.res.painterResource
 
 class MainActivity : ComponentActivity() {
@@ -84,9 +80,6 @@ class MainActivity : ComponentActivity() {
         val contactsGranted = permissions[Manifest.permission.READ_CONTACTS] ?: false
         val phoneStateGranted = permissions[Manifest.permission.READ_PHONE_STATE] ?: false
         val callLogGranted = permissions[Manifest.permission.READ_CALL_LOG] ?: false
-        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            permissions[Manifest.permission.POST_NOTIFICATIONS] ?: false
-        } else true
 
         if (!contactsGranted || !phoneStateGranted || !callLogGranted) {
             Log.w("MainActivity", "Some critical permissions were denied")
@@ -96,7 +89,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        // Solicitar permisos al inicio
         val permissionsToRequest = mutableListOf(
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.READ_PHONE_STATE,
@@ -109,7 +101,6 @@ class MainActivity : ComponentActivity() {
         }
         requestPermissionLauncher.launch(permissionsToRequest.toTypedArray())
 
-        // Validación directa del Rol de Call Screening solicitada por el usuario
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = getSystemService(RoleManager::class.java)
             if (roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
@@ -207,6 +198,12 @@ fun PurePhoneApp(viewModel: MainViewModel = viewModel()) {
                     selected = selectedItem == 2,
                     onClick = { selectedItem = 2 }
                 )
+                NavigationBarItem(
+                    icon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
+                    label = { Text("Limpieza") },
+                    selected = selectedItem == 3,
+                    onClick = { selectedItem = 3 }
+                )
             }
         },
         floatingActionButton = {
@@ -235,6 +232,7 @@ fun PurePhoneApp(viewModel: MainViewModel = viewModel()) {
                 )
                 1 -> BlockedCallsScreen(viewModel)
                 2 -> WhitelistScreen(viewModel, showWhitelistDialog, { showWhitelistDialog = it })
+                3 -> CleanerScreen()
             }
         }
     }
@@ -269,6 +267,8 @@ fun MainScreen(
     onNavigateToWhitelist: () -> Unit
 ) {
     val isActive by viewModel.isActive.collectAsState()
+    val pausedUntilTimestamp by viewModel.pausedUntilTimestamp.collectAsState()
+    val allowRepeatedCalls by viewModel.allowRepeatedCalls.collectAsState()
     val blockedCount by viewModel.blockedCallsCount.collectAsState()
     val whitelistCount by viewModel.whitelistCount.collectAsState()
     val showNotifications by viewModel.showNotifications.collectAsState()
@@ -340,7 +340,7 @@ fun MainScreen(
                         }
                     }
             }
-        } catch (e: ApiException) {}
+        } catch (_: ApiException) {}
     }
 
     LaunchedEffect(userEmail) {
@@ -360,7 +360,13 @@ fun MainScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        StatusCard(isActive) { nuevoEstado -> viewModel.setIsActive(nuevoEstado) }
+        StatusCard(
+            isActive = isActive,
+            pausedUntilTimestamp = pausedUntilTimestamp,
+            onToggle = { nuevoEstado -> viewModel.setIsActive(nuevoEstado) },
+            onSetPauseDuration = { minutes -> viewModel.setPauseDuration(minutes) },
+            onResumeProtectionNow = { viewModel.resumeProtectionNow() }
+        )
 
         if (!isDefaultCallerIdApp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Card(
@@ -457,6 +463,9 @@ fun MainScreen(
             SettingSwitch("Notificaciones", "Aviso visual de bloqueos", showNotifications) {
                 viewModel.setShowNotifications(it)
             }
+            SettingSwitch("Permitir llamadas repetidas", "Deja pasar si insisten en menos de 5 min", allowRepeatedCalls) {
+                viewModel.setAllowRepeatedCalls(it)
+            }
             if (userEmail != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { viewModel.syncContacts(userEmail!!, userName) },
@@ -473,69 +482,190 @@ fun MainScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatusCard(isActive: Boolean, onToggle: (Boolean) -> Unit) {
+fun StatusCard(
+    isActive: Boolean,
+    pausedUntilTimestamp: Long,
+    onToggle: (Boolean) -> Unit,
+    onSetPauseDuration: (Long) -> Unit,
+    onResumeProtectionNow: () -> Unit
+) {
+    var showPauseSheet by remember { mutableStateOf(false) }
+    val now = System.currentTimeMillis()
+    val isTemporarilyPaused = pausedUntilTimestamp > now
+
     val containerColor by animateColorAsState(
-        targetValue = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+        targetValue = when {
+            isTemporarilyPaused -> MaterialTheme.colorScheme.tertiaryContainer
+            isActive -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.errorContainer
+        },
         animationSpec = spring(stiffness = Spring.StiffnessLow)
     )
-    
-    val contentColor = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+
+    val contentColor = when {
+        isTemporarilyPaused -> MaterialTheme.colorScheme.onTertiaryContainer
+        isActive -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onErrorContainer
+    }
+
+    val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(240.dp),
+            .animateContentSize(),
         colors = CardDefaults.cardColors(containerColor = containerColor),
         shape = RoundedCornerShape(32.dp)
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Surface(
-                modifier = Modifier.size(80.dp),
+                modifier = Modifier.size(72.dp),
                 shape = CircleShape,
                 color = contentColor.copy(alpha = 0.1f)
             ) {
                 Icon(
-                    painter = painterResource(id = if (isActive) R.drawable.shield_lock_24 else R.drawable.shield_24),
+                    painter = painterResource(
+                        id = when {
+                            isTemporarilyPaused -> R.drawable.shield_24
+                            isActive -> R.drawable.shield_lock_24
+                            else -> R.drawable.shield_24
+                        }
+                    ),
                     contentDescription = null,
                     tint = contentColor,
                     modifier = Modifier
-                        .padding(20.dp)
+                        .padding(18.dp)
                         .fillMaxSize()
                 )
             }
-            
+
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = if (isActive) "PROTECCIÓN ACTIVA" else "PROTECCIÓN PAUSADA",
+                    text = when {
+                        isTemporarilyPaused -> "ESPERANDO LLAMADA"
+                        isActive -> "PROTECCIÓN ACTIVA"
+                        else -> "PROTECCIÓN PAUSADA"
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = contentColor,
                     textAlign = TextAlign.Center
                 )
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (isActive) "Tu línea está siendo protegida" else "El filtrado de llamadas está apagado",
+                    text = when {
+                        isTemporarilyPaused -> "Reactivación a las ${timeFormat.format(Date(pausedUntilTimestamp))}"
+                        isActive -> "Tu línea está siendo protegida"
+                        else -> "El filtrado de llamadas está apagado"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = contentColor.copy(alpha = 0.7f),
+                    color = contentColor.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center
                 )
             }
 
-            Switch(
-                checked = isActive,
-                onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    uncheckedThumbColor = contentColor.copy(alpha = 0.5f)
+            if (isTemporarilyPaused) {
+                Button(
+                    onClick = onResumeProtectionNow,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = contentColor,
+                        contentColor = containerColor
+                    )
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Reanudar ahora", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isActive) {
+                        OutlinedButton(
+                            onClick = { showPauseSheet = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, contentColor.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor)
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Pausar temporalmente", fontSize = 13.sp)
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+
+                    Switch(
+                        checked = isActive,
+                        onCheckedChange = onToggle,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = contentColor.copy(alpha = 0.5f)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    if (showPauseSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPauseSheet = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 32.dp, start = 24.dp, end = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "Esperando llamada (Pausa temporal)",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
                 )
-            )
+                Text(
+                    "Selecciona por cuánto tiempo deseas pausar el bloqueo automático para recibir llamadas:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                ListItem(
+                    headlineContent = { Text("30 minutos", fontWeight = FontWeight.SemiBold) },
+                    leadingContent = { Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
+                        onSetPauseDuration(30L)
+                        showPauseSheet = false
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("1 hora", fontWeight = FontWeight.SemiBold) },
+                    leadingContent = { Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
+                        onSetPauseDuration(60L)
+                        showPauseSheet = false
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text("2 horas", fontWeight = FontWeight.SemiBold) },
+                    leadingContent = { Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
+                        onSetPauseDuration(120L)
+                        showPauseSheet = false
+                    }
+                )
+            }
         }
     }
 }
