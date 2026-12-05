@@ -23,4 +23,7 @@ interface BlockedCallDao {
 
     @Query("DELETE FROM blocked_calls WHERE id = :id")
     fun deleteById(id: Long)
+
+    @Query("SELECT * FROM blocked_calls WHERE timestamp >= :sinceTimestamp")
+    fun getRecentBlockedCalls(sinceTimestamp: Long): List<BlockedCallEntity>
 }

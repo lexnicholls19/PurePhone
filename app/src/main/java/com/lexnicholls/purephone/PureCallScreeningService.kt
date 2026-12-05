@@ -31,16 +31,45 @@ class PureCallScreeningService : CallScreeningService() {
         appSettings = AppSettings(this)
         database = PurePhoneDatabase.getInstance(this)
         notificationHelper = NotificationHelper(this)
+        serviceScope.launch(Dispatchers.IO) {
+            appSettings.migrateToRoom(database)
+        }
     }
 
     override fun onScreenCall(callDetails: Call.Details) {
         val incomingNumber = callDetails.handle?.schemeSpecificPart ?: return
 
         serviceScope.launch {
+            val pausedUntil = appSettings.pausedUntilTimestamp.first()
+            val now = System.currentTimeMillis()
+            if (pausedUntil > 0L) {
+                if (now < pausedUntil) {
+                    respondToCall(callDetails, CallResponse.Builder().build())
+                    return@launch
+                } else {
+                    appSettings.setPausedUntilTimestamp(0L)
+                }
+            }
+
             val isActive = appSettings.isActive.first()
             if (!isActive) {
                 respondToCall(callDetails, CallResponse.Builder().build())
                 return@launch
+            }
+
+            val allowRepeated = appSettings.allowRepeatedCalls.first()
+            if (allowRepeated) {
+                val fiveMinutesAgo = now - (5 * 60 * 1000L)
+                val isRepeatedEmergencyCall = withContext(Dispatchers.IO) {
+                    val recentBlocked = database.blockedCallDao().getRecentBlockedCalls(fiveMinutesAgo)
+                    recentBlocked.any { blockedCall ->
+                        PhoneNumberNormalizer.areEqual(this@PureCallScreeningService, incomingNumber, blockedCall.phoneNumber)
+                    }
+                }
+                if (isRepeatedEmergencyCall) {
+                    respondToCall(callDetails, CallResponse.Builder().build())
+                    return@launch
+                }
             }
 
             val isInContacts = withContext(Dispatchers.IO) {
@@ -49,10 +78,9 @@ class PureCallScreeningService : CallScreeningService() {
 
             val isWhitelisted = withContext(Dispatchers.IO) {
                 val whitelistEntities = database.whitelistDao().getAllList()
-                val normalizedIncoming = PhoneNumberNormalizer.normalizeToE164(incomingNumber, this@PureCallScreeningService)
                 whitelistEntities.any { entity ->
                     PhoneNumberNormalizer.areEqual(this@PureCallScreeningService, incomingNumber, entity.phoneNumber) ||
-                            (entity.normalizedNumber.isNotBlank() && entity.normalizedNumber == normalizedIncoming)
+                            (entity.normalizedNumber.isNotBlank() && PhoneNumberNormalizer.areEqual(this@PureCallScreeningService, incomingNumber, entity.normalizedNumber))
                 }
             }
 
