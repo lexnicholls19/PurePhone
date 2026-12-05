@@ -30,6 +30,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val firestore = FirebaseFirestore.getInstance()
     private val gson = Gson()
 
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            appSettings.migrateToRoom(database)
+        }
+    }
+
     val isActive: StateFlow<Boolean> = appSettings.isActive.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), true
     )

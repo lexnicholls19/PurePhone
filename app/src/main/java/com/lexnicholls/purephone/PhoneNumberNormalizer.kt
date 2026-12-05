@@ -74,6 +74,6 @@ object PhoneNumberNormalizer {
         // Tertiary check: Compare cleaned digits
         val clean1 = clean(number1)
         val clean2 = clean(number2)
-        return clean1.isNotBlank() && clean2.isNotBlank() && clean1 == clean2
+        return clean1.isNotBlank() && clean2.isNotBlank() && clean1.equals(clean2, ignoreCase = true)
     }
 }

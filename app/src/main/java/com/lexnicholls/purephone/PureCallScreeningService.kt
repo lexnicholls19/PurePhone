@@ -31,6 +31,9 @@ class PureCallScreeningService : CallScreeningService() {
         appSettings = AppSettings(this)
         database = PurePhoneDatabase.getInstance(this)
         notificationHelper = NotificationHelper(this)
+        serviceScope.launch(Dispatchers.IO) {
+            appSettings.migrateToRoom(database)
+        }
     }
 
     override fun onScreenCall(callDetails: Call.Details) {
@@ -49,10 +52,9 @@ class PureCallScreeningService : CallScreeningService() {
 
             val isWhitelisted = withContext(Dispatchers.IO) {
                 val whitelistEntities = database.whitelistDao().getAllList()
-                val normalizedIncoming = PhoneNumberNormalizer.normalizeToE164(incomingNumber, this@PureCallScreeningService)
                 whitelistEntities.any { entity ->
                     PhoneNumberNormalizer.areEqual(this@PureCallScreeningService, incomingNumber, entity.phoneNumber) ||
-                            (entity.normalizedNumber.isNotBlank() && entity.normalizedNumber == normalizedIncoming)
+                            (entity.normalizedNumber.isNotBlank() && PhoneNumberNormalizer.areEqual(this@PureCallScreeningService, incomingNumber, entity.normalizedNumber))
                 }
             }
 
